@@ -1,3 +1,4 @@
+import styles from "@/Press.module.css";
 import React, { useState, useEffect } from "react";
 import Fuse from "fuse.js";
 import {
@@ -91,62 +92,44 @@ export default function Artists() {
   }
 
   return (
-    <Box sx={{ padding: 2 }}>
-      <Box
-        sx={{
-          display: "flex",
-          alignContent: "center",
-          width: "100%",
-          flexDirection: "column",
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
+    <section className={styles.page}>
+      <div className={styles.bar}>
+        <Typography variant="h1">Artists</Typography>
+        <Button variant="contained" onClick={() => setArtistDialogOpen(true)}>
+          + Create Artist
+        </Button>
+      </div>
+      <Box>
+        <TextField
+          label="Search..."
+          sx={{ mb: 3 }}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          InputProps={{
+            endAdornment: (
+              <InputAdornment position="end">
+                <SearchIcon />
+              </InputAdornment>
+            ),
           }}
-        >
-          <TextField
-            label="Search..."
-            variant="outlined"
-            sx={{ bgcolor: "white.main" }}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <SearchIcon />
-                </InputAdornment>
-              ),
-            }}
-          />
-          <Button
-            color="accent"
-            variant="outlined"
-            onClick={() => setArtistDialogOpen(true)}
-          >
-            + Create Artist
-          </Button>
-        </Box>
+        />
 
         {filteredArtists().map((artist) => (
-          <Card sx={{ marginTop: 1 }} key={artist.id}>
+          <Card key={artist.id}>
             <CardContent>
               <Box
                 sx={{
                   display: "flex",
                   flexDirection: "row",
-                  justifyContent: "space-between",
+                  justifyContent: "space-between", alignItems: "center", gap: 1,
                 }}
               >
-                <Box sx={{ display: "flex", flexDirection: "column" }}>
-                  <Typography variant="h4">
-                    {artist.artistName} - {artist.writerName}
+                <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0, overflowWrap: "anywhere" }}>
+                  <Typography variant="h4" component="h2">
+                    {[artist.artistName, artist.writerName].filter(Boolean).join(" – ")}
                   </Typography>
-                  <Typography variant="subtitle1">
-                    {artist.id} | {artist.instagram} | {artist.phone}
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+                    {[artist.id, artist.instagram, artist.phone].filter(Boolean).join(" | ")}
                   </Typography>
                 </Box>
                 <Box
@@ -157,13 +140,13 @@ export default function Artists() {
                   }}
                 >
                   <IconButton
-                    color="error"
+                    aria-label={`Delete ${artist.artistName}`}
                     onClick={() => openDeleteDialog(artist)}
                   >
                     <DeleteIcon />
                   </IconButton>
                   <IconButton
-                    color="accent"
+                    aria-label={`Edit ${artist.artistName}`}
                     onClick={() => openEditDialog(artist)}
                   >
                     <EditIcon />
@@ -189,6 +172,6 @@ export default function Artists() {
         cancel={closeDeleteDialog}
         confirm={deleteArtist}
       />
-    </Box>
+    </section>
   );
 }

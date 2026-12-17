@@ -1,3 +1,4 @@
+import styles from "@/Press.module.css";
 import { Formik } from "formik";
 import {
   Box,
@@ -21,9 +22,9 @@ export default function ArtistDialog({ artist, open, close, submit }) {
     >
       {(formikProps) => (
         <Dialog open={open} onClose={close}>
-          <DialogTitle>Edit Artist</DialogTitle>
+          <DialogTitle>{artist?.id ? "Edit Artist" : "Create Artist"}</DialogTitle>
           <DialogContent>
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
+            <Box className={styles.pair}>
               <FormikTextField
                 formikProps={formikProps}
                 formikKey="artistName"
@@ -82,12 +83,11 @@ export default function ArtistDialog({ artist, open, close, submit }) {
             </Box>
           </DialogContent>
           <DialogActions>
-            <Button variant="contained" color="error" onClick={close}>
+            <Button variant="outlined" onClick={close}>
               Cancel
             </Button>
             <Button
               variant="contained"
-              color="success"
               onClick={() => formikProps.submitForm()}
             >
               Save
