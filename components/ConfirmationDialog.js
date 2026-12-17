@@ -16,10 +16,10 @@ export default function ArtistDialog({ title, text, open, cancel, confirm }) {
         <Typography>{text}</Typography>
       </DialogContent>
       <DialogActions>
-        <Button variant="contained" color="error" onClick={cancel}>
+        <Button variant="outlined" onClick={cancel}>
           Cancel
         </Button>
-        <Button variant="contained" color="success" onClick={confirm}>
+        <Button variant="contained" onClick={confirm}>
           Confirm
         </Button>
       </DialogActions>

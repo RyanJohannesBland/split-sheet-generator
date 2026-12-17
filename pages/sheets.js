@@ -1,3 +1,4 @@
+import styles from "@/Press.module.css";
 import React, { useState, useEffect } from "react";
 import Fuse from "fuse.js";
 import { Formik } from "formik";
@@ -98,10 +99,11 @@ export default function Sheets() {
   }
 
   return (
-    <Box sx={{ p: 2 }}>
-      <Box sx={{ py: 1, display: "flex", gap: 1 }}>
+    <Box component="section" className={styles.page}>
+      <Box className={styles.bar}>
+        <Typography variant="h1">Create New Sheet</Typography>
         <Button
-          variant="contained"
+          variant="outlined"
           onClick={() => setOpenPreviousSheetsDialog(true)}
         >
           Previous Sheets
@@ -119,16 +121,15 @@ export default function Sheets() {
               sx={{
                 display: "flex",
                 flexDirection: "column",
-                gap: 2,
+                gapt: 3,
               }}
             >
-              <Typography variant="h4">Create New Sheet</Typography>
               <FormikTextField
                 formikProps={formikProps}
                 formikKey="songTitle"
                 label="Sheet Title"
               />
-              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+              <Box className={styles.song}>
                 <FormikTextField
                   formikProps={formikProps}
                   formikKey="title"
@@ -146,29 +147,31 @@ export default function Sheets() {
                 />
               </Box>
 
-              <FormikAutocomplete
-                formikProps={formikProps}
-                formikKey="producers"
-                label="Producers"
-                disableCloseOnSelect
-                options={artists}
-                isOptionEqualToValue={(option, value) =>
-                  option.artistName === value.artistName
-                }
-                getOptionLabel={(option) => option.artistName}
-              />
+              <div className={styles.pair}>
+                <FormikAutocomplete
+                  formikProps={formikProps}
+                  formikKey="producers"
+                  label="Producers"
+                  disableCloseOnSelect
+                  options={artists}
+                  isOptionEqualToValue={(option, value) =>
+                    option.artistName === value.artistName
+                  }
+                  getOptionLabel={(option) => option.artistName}
+                />
 
-              <FormikAutocomplete
-                formikProps={formikProps}
-                formikKey="writers"
-                label="Writers"
-                disableCloseOnSelect
-                options={artists}
-                isOptionEqualToValue={(option, value) =>
-                  option.artistName === value.artistName
-                }
-                getOptionLabel={(option) => option.artistName}
-              />
+                <FormikAutocomplete
+                  formikProps={formikProps}
+                  formikKey="writers"
+                  label="Writers"
+                  disableCloseOnSelect
+                  options={artists}
+                  isOptionEqualToValue={(option, value) =>
+                    option.artistName === value.artistName
+                  }
+                  getOptionLabel={(option) => option.artistName}
+                />
+              </div>
 
               <Card
                 sx={{
@@ -178,7 +181,7 @@ export default function Sheets() {
                   gap: 2,
                 }}
               >
-                <Typography>Contributor Percentages</Typography>
+                <Typography variant="h4" component="h2">Contributor Percentages</Typography>
                 {/* Render a textfield for each unique contributor. null protect to prevent
                 intermediate value error. */}
                 {(formikProps?.values?.writers?.length ||
@@ -212,7 +215,6 @@ export default function Sheets() {
       </Formik>
 
       <Dialog
-        fullScreen
         open={openPreviousSheetsDialog}
         onClose={() => setOpenPreviousSheetsDialog(false)}
       >
@@ -227,8 +229,6 @@ export default function Sheets() {
           >
             <TextField
               label="Search..."
-              variant="outlined"
-              sx={{ bgcolor: "white.main" }}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               InputProps={{
@@ -247,7 +247,7 @@ export default function Sheets() {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
-                      gap: 1,
+                      gap: 1, flexWrap: "wrap", overflowWrap: "anywhere",
                     }}
                   >
                     <Typography>{sheet.name}</Typography>
@@ -268,8 +268,7 @@ export default function Sheets() {
         </DialogContent>
         <DialogActions>
           <Button
-            variant="contained"
-            color="error"
+            variant="outlined"
             onClick={() => setOpenPreviousSheetsDialog(false)}
           >
             Close

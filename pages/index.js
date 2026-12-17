@@ -1,38 +1,23 @@
-import { Button, Card, CardContent, Typography } from "@mui/material";
-import { useRouter } from "next/router";
+import Link from "next/link";
+import styles from "@/Press.module.css";
 
 export default function HomePage() {
-  const router = useRouter();
   return (
-    <Card>
-      <CardContent
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-        }}
-      >
-        <Typography variant="h4">Welcome to Sheet Generator</Typography>
-        <Typography variant="p">
-          To edit your existing saved artists, select the artists button below.
-          To Create a new PDF sheet or view previously created PDF sheets, click
-          the sheets button below.
-        </Typography>
-        <Button
-          variant="outlined"
-          color="primary"
-          onClick={() => router.push("/artists")}
-        >
-          Artists
-        </Button>
-        <Button
-          variant="contained"
-          color="primary"
-          onClick={() => router.push("/sheets")}
-        >
-          Sheets
-        </Button>
-      </CardContent>
-    </Card>
+    <section className={styles.hero}>
+      <div>
+        <h1><span>Welcome to</span>Sheet Generator</h1>
+        <p>Edit your saved artists, create a new PDF split sheet, or view previously created sheets.</p>
+        <div className={styles.links}>
+          <Link href="/artists">Artists <span aria-hidden="true">↗</span></Link>
+          <Link href="/sheets">Sheets <span aria-hidden="true">↗</span></Link>
+        </div>
+      </div>
+      <svg viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        {Array.from({ length: 45 }, (_, i) => (
+          <ellipse key={i} cx="500" cy="500" rx="440" ry="172"
+            transform={`rotate(${i * 4} 500 500)`} stroke="white" strokeWidth="3" fill="none" />
+        ))}
+      </svg>
+    </section>
   );
 }
