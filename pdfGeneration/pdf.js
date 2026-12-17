@@ -71,4 +71,4 @@ class PDF {
   }
 }
 
-module.exports = { PDF };
+export { PDF };
