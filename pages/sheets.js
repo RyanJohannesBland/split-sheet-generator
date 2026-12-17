@@ -137,13 +137,13 @@ export default function Sheets() {
                 />
                 <FormikTextField
                   formikProps={formikProps}
-                  formikKey="key"
-                  label="Key"
+                  formikKey="bpm"
+                  label="BPM"
                 />
                 <FormikTextField
                   formikProps={formikProps}
-                  formikKey="bpm"
-                  label="BPM"
+                  formikKey="key"
+                  label="Key"
                 />
               </Box>
 
