@@ -14,9 +14,10 @@
 }
 .header a:hover, .links a:hover { opacity: .68; }
 .brand {
-  gap: 12px;
-  font: 24px Georgia, serif;
-  letter-spacing: -.035em;
+  /* Show the wordmark inside the original transparent 1500px canvas. */
+  width: 240px;
+  height: 48px;
+  background: url("/gmp.png") 42% center / 150% auto no-repeat;
 }
 .header nav { gap: 12px; }
 .header nav a {
@@ -70,8 +71,7 @@
   .hero svg { grid-row: 1; aspect-ratio: 2; }
   .links { width: 100%; }
   .header { padding: 8px 4%; min-height: 68px; flex-wrap: wrap; }
-  .brand { font-size: 16px; gap: 6px; }
-  .brand svg { width: 24px; }
+  .brand { width: min(46vw, 210px); }
   .header nav { gap: 0; }
   .header nav a { padding: 10px 8px; }
 }

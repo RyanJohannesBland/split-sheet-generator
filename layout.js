@@ -7,12 +7,11 @@ export default function RootLayout({ children }) {
   return (
     <>
       <header className={styles.header}>
-        <Link href="/" className={styles.brand}>
-          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M2 11v10 M9 4v24 M16 0v32 M23 7v18 M30 11v10" stroke="currentColor" strokeWidth="4" />
-          </svg>
-          Sheet Generator
-        </Link>
+        <Link
+          href="/"
+          className={styles.brand}
+          aria-label="GMP Content LLC — Sheet Generator home"
+        />
         <nav aria-label="Main">
           {["Artists", "Sheets"].map((name) => {
             const href = "/" + name.toLowerCase();
