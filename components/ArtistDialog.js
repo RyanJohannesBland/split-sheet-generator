@@ -73,7 +73,7 @@ export default function ArtistDialog({ artist, open, close, submit }) {
               <FormikTextField
                 formikProps={formikProps}
                 formikKey="publisherPRO"
-                label="Publisher PRO #"
+                label="Publisher PRO"
               />
               <FormikCheckBox
                 formikProps={formikProps}
