@@ -3,11 +3,11 @@ const locationStarts = {
   key: [1, 395, 658],
   bpm: [1, 485, 658],
   producers: [1, 132, 640],
-  writers: [1, 115, 620],
-  writerNamePercentages1: [1, 73, 532],
-  writerNamePercentages2: [1, 182, 514],
-  publisherNamePercentages: [1, 178, 495],
-  writerNamePercentages3: [1, 73, 457],
+  artists: [1, 115, 620],
+  compositionPublishingPercent: [1, 73, 532],
+  songwriterPercent: [1, 182, 514],
+  publisherPercent: [1, 178, 495],
+  masterRecordingPercent: [1, 73, 457],
   ownershipWriterName1: [1, 108, 359],
   ownershipWriterName2: [1, 108, 204],
   ownershipWriterName3: [2, 108, 689],
@@ -66,4 +66,4 @@ function getTextLocation(section) {
   return locationStart;
 }
 
-module.exports = { getTextLocation };
+module.exports = { getTextLocation, locationStarts };

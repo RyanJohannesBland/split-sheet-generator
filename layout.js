@@ -13,14 +13,19 @@ export default function RootLayout({ children }) {
           aria-label="GMP Content LLC — Sheet Generator home"
         />
         <nav aria-label="Main">
-          {["Artists", "Sheets"].map((name) => {
-            const href = "/" + name.toLowerCase();
-            return (
-              <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
-                {name}
-              </Link>
-            );
-          })}
+          {[
+            ["Artists", "/artists"],
+            ["Sheets", "/sheets"],
+            ["Split Sheet Templates", "/templates"],
+          ].map(([name, href]) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={pathname === href ? "page" : undefined}
+            >
+              {name}
+            </Link>
+          ))}
         </nav>
       </header>
       <main className={styles.main}>{children}</main>
