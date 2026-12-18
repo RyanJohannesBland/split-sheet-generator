@@ -62,83 +62,67 @@ function getVisibleMarkers(layout, pageNumber) {
   return markers;
 }
 
-function getSampleText(marker) {
+const SAMPLE_PROS = ["ASCAP", "BMI", "SESAC"];
+
+// Splits 100% evenly across the contributors, handing any remainder to the
+// first slots so the sample percentages always add up to 100.
+function getSamplePercentages(contributorCount) {
+  const base = Math.floor(100 / contributorCount);
+  const remainder = 100 - base * contributorCount;
+  return Array.from(
+    { length: contributorCount },
+    (_, index) => base + (index < remainder ? 1 : 0),
+  );
+}
+
+function getSampleContributor(index, contributorCount) {
+  const number = index + 1;
+  return {
+    writerName: `Artist Name ${number}`,
+    writerPRO: SAMPLE_PROS[index % SAMPLE_PROS.length],
+    writerIPI: String(100000000 + number * 1111111).slice(0, 9),
+    publisherName: `Publisher Name ${number}`,
+    publisherPRO: SAMPLE_PROS[index % SAMPLE_PROS.length],
+    publisherIPI: String(200000000 + number * 1111111).slice(0, 9),
+    percentage: `${getSamplePercentages(contributorCount)[index] ?? 0}%`,
+    artistEmail: `artist.name.${number}@example.com`,
+    artistPhone: `(555) 555-${String(number).padStart(4, "0")}`,
+  };
+}
+
+// Sample text mirrors how pages/api/sheets.js fills each field, sized to the
+// template's contributor slots so the preview grows and shrinks with them.
+function getSampleText(marker, contributorCount) {
+  const count = Math.max(1, contributorCount || 0);
+  const contributors = Array.from({ length: count }, (_, index) =>
+    getSampleContributor(index, count),
+  );
+  const listWithPercentages = (field) =>
+    contributors
+      .map((contributor) => `${contributor[field]} ${contributor.percentage}`)
+      .join(", ");
+
   let sampleText;
   if (marker.id === "title") return "Midnight on Sunset";
   if (marker.id === "key") return "F♯ minor";
   if (marker.id === "bpm") return "104";
-  if (marker.id === "producers") return "Northstar Beats & June Carter";
-  if (marker.id === "artists") return "Jordan Lee, Maya Chen & Devon James";
-  if (marker.id.endsWith(".signatureName")) {
-    return [
-      "Jordan Lee",
-      "Maya Chen",
-      "Devon James",
-      "Avery Brooks",
-      "Riley Morgan",
-      "Casey Rivera",
-    ][marker.contributorIndex % 6];
-  }
-  if (marker.id.startsWith("contributor.")) {
-    const values = {
-      writerName: [
-        "Jordan Lee",
-        "Maya Chen",
-        "Devon James",
-        "Avery Brooks",
-        "Riley Morgan",
-        "Casey Rivera",
-      ],
-      writerPRO: ["ASCAP", "BMI", "SESAC", "ASCAP", "BMI", "ASCAP"],
-      writerIPI: [
-        "123456789",
-        "987654321",
-        "112233445",
-        "223344556",
-        "334455667",
-        "445566778",
-      ],
-      writerPercentage: ["40%", "25%", "15%", "10%", "5%", "5%"],
-      publisherName: [
-        "North Star Songs",
-        "Paper Moon Music",
-        "Devon James Publishing",
-        "Avery Brooks Music",
-        "Morgan House",
-        "Rivera Works",
-      ],
-      publisherPRO: ["ASCAP", "BMI", "SESAC", "ASCAP", "BMI", "ASCAP"],
-      publisherIPI: [
-        "123456780",
-        "987654320",
-        "112233440",
-        "223344550",
-        "334455660",
-        "445566770",
-      ],
-      publisherPercentage: ["40%", "25%", "15%", "10%", "5%", "5%"],
-      masterPercentage: ["40%", "25%", "15%", "10%", "5%", "5%"],
-      artistEmail: [
-        "jordan.lee@example.com",
-        "maya.chen@example.com",
-        "devon.james@example.com",
-        "avery.brooks@example.com",
-        "riley.morgan@example.com",
-        "casey.rivera@example.com",
-      ],
-      artistPhone: [
-        "(213) 555-0142",
-        "(310) 555-0186",
-        "(615) 555-0119",
-        "(212) 555-0164",
-        "(512) 555-0137",
-        "(305) 555-0191",
-      ],
-    };
+  if (marker.id === "producers") {
+    sampleText = contributors
+      .map((_, index) => `Producer Name ${index + 1}`)
+      .join(" & ");
+  } else if (marker.id === "artists") {
+    sampleText = contributors.map(({ writerName }) => writerName).join(" & ");
+  } else if (marker.id.startsWith("contributor.")) {
+    const contributor = getSampleContributor(marker.contributorIndex, count);
     const fieldId = marker.id.split(".").at(-1);
-    const samples = values[fieldId];
     sampleText =
-      samples?.[marker.contributorIndex % samples.length] || "Sample text";
+      {
+        ...contributor,
+        writerPercentage: contributor.percentage,
+        publisherPercentage: contributor.percentage,
+        masterPercentage: contributor.percentage,
+        signatureName: contributor.writerName,
+      }[fieldId] || "Sample text";
   } else if (
     [
       "compositionPublishingPercent",
@@ -146,9 +130,9 @@ function getSampleText(marker) {
       "masterRecordingPercent",
     ].includes(marker.id)
   ) {
-    sampleText = "Jordan Lee 40%, Maya Chen 25%, Devon James 15%";
+    sampleText = listWithPercentages("writerName");
   } else if (marker.id === "publisherPercent") {
-    sampleText = "North Star Songs 40%, Paper Moon Music 25%";
+    sampleText = listWithPercentages("publisherName");
   } else {
     sampleText = "Sample text";
   }
@@ -982,7 +966,10 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                             pointerEvents: "none",
                           }}
                         >
-                          {getSampleText(marker).split("\n")[
+                          {getSampleText(
+                            marker,
+                            layout.contributors.length,
+                          ).split("\n")[
                             marker.lineIndex || 0
                           ] || ""}
                         </Box>
