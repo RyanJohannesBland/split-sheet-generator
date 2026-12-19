@@ -23,42 +23,66 @@ import {
 } from "@mui/material";
 import {
   CONTRIBUTOR_FIELDS,
+  DEFAULT_MAX_CHARS,
   FIELD_CATALOG,
+  getLineLimits,
+  getLinePlacements,
+  MAX_CHARS_LIMIT,
   validateLayout,
 } from "@/pdfGeneration/templateLayout";
+import { splitTextIntoLines } from "@/pdfGeneration/textFormatting";
 
+// Rough average character width for the PDF's Helvetica text, as a share of
+// the font size. Used to draw each preview box at its maximum width.
+const AVERAGE_CHAR_WIDTH = 0.55;
+
+// One marker per line of sample text, laid out exactly as the PDF generator
+// will lay out real text: split at each line's max characters, with extra
+// lines continuing below the last line the field defines.
 function getVisibleMarkers(layout, pageNumber) {
-  const markers = Object.entries(layout.fields || {})
-    .flatMap(([id, placement]) => {
-      const firstLine = { id, ...placement, lineIndex: 0 };
-      return placement.wrapAfter && placement.secondLine
-        ? [
-            firstLine,
-            {
-              id,
-              ...placement.secondLine,
-              wrapAfter: placement.wrapAfter,
-              lineIndex: 1,
-            },
-          ]
-        : [firstLine];
-    })
-    .filter((placement) => placement.page === pageNumber);
-
+  const contributorCount = layout.contributors?.length || 0;
+  const entries = Object.entries(layout.fields || {}).map(
+    ([id, placement]) => ({ id, catalogId: id, placement }),
+  );
   (layout.contributors || []).forEach((contributor, contributorIndex) => {
     for (const [fieldId, placement] of Object.entries(
       contributor.fields || {},
     )) {
-      if (placement.page !== pageNumber) continue;
-      markers.push({
+      entries.push({
         id: `contributor.${contributorIndex}.${fieldId}`,
-        x: placement.x,
-        y: placement.y,
-        fontSize: placement.fontSize,
+        catalogId: `contributor.${fieldId}`,
+        placement,
         contributorIndex,
       });
     }
   });
+
+  const markers = [];
+  for (const { id, catalogId, placement, contributorIndex } of entries) {
+    const limits = getLineLimits(catalogId, placement);
+    const lines = splitTextIntoLines(
+      getSampleText({ id, contributorIndex }, contributorCount),
+      limits,
+    );
+    const linePlacements = getLinePlacements(
+      layout,
+      placement,
+      Math.max(lines.length, limits.length),
+    );
+    linePlacements.forEach((linePlacement, lineIndex) => {
+      if (linePlacement.page !== pageNumber) return;
+      markers.push({
+        id,
+        x: linePlacement.x,
+        y: linePlacement.y,
+        fontSize: linePlacement.fontSize,
+        lineIndex,
+        definedLineCount: limits.length,
+        maxChars: limits[Math.min(lineIndex, limits.length - 1)],
+        text: lines[lineIndex] ?? "",
+      });
+    });
+  }
   return markers;
 }
 
@@ -136,23 +160,39 @@ function getSampleText(marker, contributorCount) {
   } else {
     sampleText = "Sample text";
   }
-  if (marker.wrapAfter) {
-    const words = sampleText.split(/\s+/);
-    const lines = [];
-    let line = "";
-    for (const word of words) {
-      const next = line ? `${line} ${word}` : word;
-      if (line && next.length > marker.wrapAfter) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = next;
-      }
-    }
-    if (line) lines.push(line);
-    return lines.join("\n");
-  }
   return sampleText;
+}
+
+// Older layouts kept one wrapAfter limit for both lines of a wrapped field.
+// Turn it into per-line limits before the user edits either line.
+function withoutLegacyWrap(placement) {
+  const updated = { ...placement };
+  if (updated.wrapAfter !== undefined) {
+    updated.maxChars ??= updated.wrapAfter;
+    if (updated.secondLine) {
+      updated.secondLine = {
+        ...updated.secondLine,
+        maxChars: updated.secondLine.maxChars ?? updated.wrapAfter,
+      };
+    }
+    delete updated.wrapAfter;
+  }
+  return updated;
+}
+
+function MaxCharsInput({ label, value, defaultValue, onChange }) {
+  return (
+    <TextField
+      type="number"
+      label={label}
+      placeholder={String(defaultValue)}
+      helperText={`Default ${defaultValue}. Clear to use the default. Longer text continues on the next line.`}
+      InputLabelProps={{ shrink: true }}
+      inputProps={{ min: 1, max: MAX_CHARS_LIMIT, step: 1 }}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
 }
 
 export default function PdfTemplateEditor({ template, onClose, onSaved }) {
@@ -256,11 +296,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
     setLayout((current) => {
       if (activeField.kind === "single") {
         const placement = current.fields[activeField.id];
-        if (
-          activeLineIndex === 1 &&
-          placement?.wrapAfter &&
-          placement.secondLine
-        ) {
+        if (activeLineIndex === 1 && placement?.secondLine) {
           return {
             ...current,
             fields: {
@@ -276,7 +312,13 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
           ...current,
           fields: {
             ...current.fields,
-            [activeField.id]: { page: pageNumber, x, y, fontSize: 11 },
+            [activeField.id]: {
+              ...placement,
+              page: pageNumber,
+              x,
+              y,
+              fontSize: placement?.fontSize ?? 11,
+            },
           },
         };
       }
@@ -292,10 +334,11 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                 fields: {
                   ...item.fields,
                   [activeField.fieldId]: {
+                    ...item.fields[activeField.fieldId],
                     page: pageNumber,
                     x,
                     y,
-                    fontSize: 10,
+                    fontSize: item.fields[activeField.fieldId]?.fontSize ?? 10,
                   },
                 },
               }
@@ -353,20 +396,13 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
     });
   }
 
-  function updateWrapAfter(enabled, value = 50) {
+  function updateWrap(enabled) {
     if (activeField?.kind !== "single") return;
-    const wrapAfter = enabled ? Number(value) : undefined;
-    if (
-      enabled &&
-      (!Number.isInteger(wrapAfter) || wrapAfter < 10 || wrapAfter > 500)
-    )
-      return;
     setLayout((current) => {
       const placement = current.fields[activeField.id];
       if (!placement) return current;
-      const updatedPlacement = { ...placement };
+      const updatedPlacement = withoutLegacyWrap(placement);
       if (enabled) {
-        updatedPlacement.wrapAfter = wrapAfter;
         updatedPlacement.secondLine ||= {
           page: placement.page,
           x: placement.x,
@@ -374,13 +410,70 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
           fontSize: placement.fontSize,
         };
       } else {
-        delete updatedPlacement.wrapAfter;
         delete updatedPlacement.secondLine;
         setActiveLineIndex(0);
       }
       return {
         ...current,
         fields: { ...current.fields, [activeField.id]: updatedPlacement },
+      };
+    });
+  }
+
+  // An empty value goes back to the default limit.
+  function updateMaxChars(lineIndex, value) {
+    if (!activeField) return;
+    const maxChars = value === "" ? undefined : Number(value);
+    if (
+      maxChars !== undefined &&
+      (!Number.isInteger(maxChars) ||
+        maxChars < 1 ||
+        maxChars > MAX_CHARS_LIMIT)
+    )
+      return;
+    const withMaxChars = (line) => {
+      const updated = { ...line };
+      if (maxChars === undefined) delete updated.maxChars;
+      else updated.maxChars = maxChars;
+      return updated;
+    };
+    setLayout((current) => {
+      if (activeField.kind === "single") {
+        const placement = current.fields[activeField.id];
+        if (!placement) return current;
+        let updatedPlacement = withoutLegacyWrap(placement);
+        if (lineIndex === 1) {
+          if (!updatedPlacement.secondLine) return current;
+          updatedPlacement.secondLine = withMaxChars(
+            updatedPlacement.secondLine,
+          );
+        } else {
+          updatedPlacement = withMaxChars(updatedPlacement);
+        }
+        return {
+          ...current,
+          fields: { ...current.fields, [activeField.id]: updatedPlacement },
+        };
+      }
+      if (activeField.kind !== "contributor") return current;
+      const placement =
+        current.contributors[activeContributorIndex]?.fields[
+          activeField.fieldId
+        ];
+      if (!placement) return current;
+      return {
+        ...current,
+        contributors: current.contributors.map((item, index) =>
+          index === activeContributorIndex
+            ? {
+                ...item,
+                fields: {
+                  ...item.fields,
+                  [activeField.fieldId]: withMaxChars(placement),
+                },
+              }
+            : item,
+        ),
       };
     });
   }
@@ -752,6 +845,14 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                                           onChange={(event) => updateFontSize(event.target.value)}
                                         />
                                       )}
+                                      {contributor.fields?.[activeField.fieldId] && (
+                                        <MaxCharsInput
+                                          label="Max characters"
+                                          value={contributor.fields[activeField.fieldId].maxChars}
+                                          defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
+                                          onChange={(value) => updateMaxChars(0, value)}
+                                        />
+                                      )}
                                     </>
                                   )}
                               </Box>
@@ -774,7 +875,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
 
             {activeField?.kind === "single" && (
             <>
-              {activeSinglePlacement?.wrapAfter && (
+              {activeSinglePlacement?.secondLine && (
                 <ToggleButtonGroup
                   exclusive
                   fullWidth
@@ -824,27 +925,46 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                 value={activeLinePlacement.fontSize}
                 onChange={(event) => updateFontSize(event.target.value)}
               />
+              {(() => {
+                const placement = layout.fields[activeField.id];
+                const limits = getLineLimits(activeField.id, placement);
+                const firstLineValue =
+                  placement.maxChars ?? placement.wrapAfter;
+                return placement.secondLine ? (
+                  <>
+                    <MaxCharsInput
+                      label="First line max characters"
+                      value={firstLineValue}
+                      defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
+                      onChange={(value) => updateMaxChars(0, value)}
+                    />
+                    <MaxCharsInput
+                      label="Second line max characters"
+                      value={
+                        placement.secondLine.maxChars ?? placement.wrapAfter
+                      }
+                      defaultValue={limits[0]}
+                      onChange={(value) => updateMaxChars(1, value)}
+                    />
+                  </>
+                ) : (
+                  <MaxCharsInput
+                    label="Max characters"
+                    value={firstLineValue}
+                    defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
+                    onChange={(value) => updateMaxChars(0, value)}
+                  />
+                );
+              })()}
               <FormControlLabel
                 control={
                   <Checkbox
-                    checked={!!layout.fields[activeField.id].wrapAfter}
-                    onChange={(event) => updateWrapAfter(event.target.checked)}
+                    checked={!!layout.fields[activeField.id].secondLine}
+                    onChange={(event) => updateWrap(event.target.checked)}
                   />
                 }
-                label="Wrap long text onto another line"
+                label="Wrap long text onto a second line"
               />
-              {!!layout.fields[activeField.id].wrapAfter && (
-                <TextField
-                  type="number"
-                  label="Wrap after characters"
-                  helperText="Text wraps at the nearest word boundary."
-                  inputProps={{ min: 10, max: 500, step: 1 }}
-                  value={layout.fields[activeField.id].wrapAfter}
-                  onChange={(event) =>
-                    updateWrapAfter(true, event.target.value)
-                  }
-                />
-              )}
             </>
             )}
           </Box>
@@ -929,7 +1049,13 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                       const selected =
                         marker.id === selectedMarkerId &&
                         (activeField?.kind !== "single" ||
-                          (marker.lineIndex || 0) === activeLineIndex);
+                          Math.min(
+                            marker.lineIndex,
+                            marker.definedLineCount - 1,
+                          ) === activeLineIndex);
+                      const fontPx = (marker.fontSize || 11) * viewport.scale;
+                      const isExtraLine =
+                        marker.lineIndex >= marker.definedLineCount;
                       const field = marker.id.startsWith("contributor.")
                         ? CONTRIBUTOR_FIELDS.find(
                             ([id]) => id === marker.id.split(".").at(-1),
@@ -939,26 +1065,28 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                       return (
                         <Box
                           key={`${marker.id}-${index}`}
-                          title={field || marker.id}
+                          title={`${field || marker.id} · max ${marker.maxChars} characters${isExtraLine ? " · extra line for longer text" : ""}`}
                           sx={{
                             position: "absolute",
                             left: `${marker.x * 100}%`,
                             top: `${marker.y * 100}%`,
                             transform: "translateY(-100%)",
+                            // Always the full width the field's max
+                            // characters can take, however short the text.
+                            width: `${marker.maxChars * AVERAGE_CHAR_WIDTH * fontPx}px`,
+                            boxSizing: "content-box",
                             px: 0.35,
                             py: 0.1,
-                            maxWidth: "75%",
-                            overflow: "hidden",
-                            whiteSpace: "pre-line",
-                            textOverflow: "ellipsis",
+                            whiteSpace: "pre",
                             fontFamily: "Arial, sans-serif",
-                            fontSize: `${Math.min(marker.fontSize || 11, 16) * viewport.scale}px`,
+                            fontSize: `${fontPx}px`,
                             lineHeight: 1.15,
                             color: selected ? "#b71c1c" : "#1565c0",
                             bgcolor: selected
                               ? "rgba(255,235,238,.92)"
                               : "rgba(255,255,255,.82)",
                             border: "1px solid",
+                            borderStyle: isExtraLine ? "dashed" : "solid",
                             borderColor: selected
                               ? "#e53935"
                               : "rgba(25,101,192,.55)",
@@ -966,12 +1094,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                             pointerEvents: "none",
                           }}
                         >
-                          {getSampleText(
-                            marker,
-                            layout.contributors.length,
-                          ).split("\n")[
-                            marker.lineIndex || 0
-                          ] || ""}
+                          {marker.text}
                         </Box>
                       );
                     },

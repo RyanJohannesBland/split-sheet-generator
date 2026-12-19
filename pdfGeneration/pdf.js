@@ -1,6 +1,10 @@
 import { PDFDocument } from "pdf-lib";
-import { getTextFormatting } from "@/pdfGeneration/textFormatting";
-import { resolvePlacement } from "@/pdfGeneration/templateLayout";
+import { splitTextIntoLines } from "@/pdfGeneration/textFormatting";
+import {
+  getLineLimits,
+  getLinePlacements,
+  resolvePlacement,
+} from "@/pdfGeneration/templateLayout";
 import {
   S3Client,
   GetObjectCommand,
@@ -47,19 +51,12 @@ class PDF {
         `Missing template placement for ${section}${contributorIndex === null ? "" : ` in contributor slot ${contributorIndex + 1}`}`,
       );
     }
-    const sectionForFormatting =
-      contributorIndex === null
-        ? section
-        : section === "contributor.signatureName"
-          ? "contributorSignature1"
-          : `ownership${section.split(".")[1][0].toUpperCase()}${section.split(".")[1].slice(1)}1`;
-    const formatting = getTextFormatting(
-      sectionForFormatting,
+    // section is a FIELD_CATALOG id ("title", "contributor.writerName"), which
+    // is also how the default character limits are keyed.
+    const lines = splitTextIntoLines(
       String(text),
-      placement.fontSize,
-      placement.wrapAfter,
+      getLineLimits(section, placement),
     );
-    const lines = formatting.text.split("\n");
     const getPdfCoordinates = (linePlacement) => {
       const page = this.pages[linePlacement.page - 1];
       const pageSize = page?.getSize();
@@ -89,17 +86,17 @@ class PDF {
       };
     };
 
+    const linePlacements = getLinePlacements(
+      this.layout,
+      placement,
+      lines.length,
+    );
     lines.forEach((line, index) => {
-      const linePlacement =
-        index === 1 && placement.secondLine
-          ? placement.secondLine
-          : index === 0
-            ? placement
-            : { ...placement, y: placement.y + index * 0.025 };
+      const linePlacement = linePlacements[index];
       const coordinates = getPdfCoordinates(linePlacement);
       this.pages[linePlacement.page - 1].drawText(line, {
         ...coordinates,
-        size: linePlacement.fontSize || formatting.size,
+        size: linePlacement.fontSize || 11,
       });
     });
   }

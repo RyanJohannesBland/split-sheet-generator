@@ -37,6 +37,70 @@ export const SINGLE_FIELDS = [
   ["masterRecordingPercent", "Sound Recording (Master) ownership %"],
 ];
 
+// Default maximum characters per line for each field. These match how much
+// text the generator already fit on a line at each field's default font size
+// (11 pt for fixed fields and signatures, 10 pt for other contributor fields),
+// so existing templates keep producing the same sheets. Users can override
+// them per field, and per line for fields that wrap onto a second line.
+export const DEFAULT_MAX_CHARS = {
+  title: 31,
+  key: 6,
+  bpm: 6,
+  producers: 56,
+  artists: 58,
+  compositionPublishingPercent: 64,
+  songwriterPercent: 49,
+  publisherPercent: 49,
+  masterRecordingPercent: 64,
+  "contributor.writerName": 28,
+  "contributor.writerPRO": 24,
+  "contributor.writerIPI": 20,
+  "contributor.writerPercentage": 4,
+  "contributor.publisherName": 25,
+  "contributor.publisherPRO": 23,
+  "contributor.publisherIPI": 20,
+  "contributor.publisherPercentage": 4,
+  "contributor.masterPercentage": 4,
+  "contributor.artistEmail": 26,
+  "contributor.artistPhone": 26,
+  "contributor.signatureName": 18,
+};
+
+export const MAX_CHARS_LIMIT = 500;
+
+// Maximum characters for each line a field defines: one entry, or two when the
+// field wraps onto a second line. fieldId is a FIELD_CATALOG id such as
+// "title" or "contributor.writerName". Older layouts stored a single wrapAfter
+// for wrapped fields; it still applies until the user sets per-line limits.
+export function getLineLimits(fieldId, placement) {
+  const first =
+    placement?.maxChars ??
+    placement?.wrapAfter ??
+    DEFAULT_MAX_CHARS[fieldId] ??
+    40;
+  if (!placement?.secondLine) return [first];
+  return [first, placement.secondLine.maxChars ?? first];
+}
+
+// Where each line of a field's text goes. Lines past the ones the field
+// defines continue below the last defined line, one line height apart.
+export function getLinePlacements(layout, placement, lineCount) {
+  const defined = placement.secondLine
+    ? [placement, placement.secondLine]
+    : [placement];
+  const last = defined.at(-1);
+  const pageHeight = layout?.pageSizes?.[last.page - 1]?.height || 792;
+  const lineStep = ((last.fontSize || 11) * 1.2) / pageHeight;
+  return Array.from({ length: lineCount }, (_, index) =>
+    index < defined.length
+      ? defined[index]
+      : {
+          ...last,
+          y: Math.min(1, last.y + (index - defined.length + 1) * lineStep),
+        },
+  );
+}
+
 export const FIELD_CATALOG = [
   ...SINGLE_FIELDS.map(([id, label]) => ({ id, label, kind: "single" })),
   ...CONTRIBUTOR_FIELDS.map(([fieldId, label]) => ({
@@ -196,8 +260,10 @@ export function validateLayout(
         (!Number.isInteger(placement.wrapAfter) ||
           placement.wrapAfter < 10 ||
           placement.wrapAfter > 500)) ||
+      !isValidMaxChars(placement.maxChars) ||
       (placement.secondLine &&
-        !isValidPlacement(placement.secondLine, pageSizes))
+        (!isValidPlacement(placement.secondLine, pageSizes) ||
+          !isValidMaxChars(placement.secondLine.maxChars)))
     ) {
       errors.push(`Invalid placement: ${fieldId}`);
     }
@@ -226,7 +292,10 @@ export function validateLayout(
     for (const [fieldId, placement] of Object.entries(contributorFields)) {
       if (!CONTRIBUTOR_FIELDS.some(([id]) => id === fieldId)) {
         errors.push(`Unknown contributor field: ${fieldId}`);
-      } else if (!isValidPlacement(placement, pageSizes)) {
+      } else if (
+        !isValidPlacement(placement, pageSizes) ||
+        !isValidMaxChars(placement.maxChars)
+      ) {
         errors.push(`Invalid placement: contributor ${index + 1} ${fieldId}`);
       }
     }
@@ -248,6 +317,13 @@ export function validateLayout(
 
 function isNormalized(value) {
   return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function isValidMaxChars(value) {
+  return (
+    value === undefined ||
+    (Number.isInteger(value) && value >= 1 && value <= MAX_CHARS_LIMIT)
+  );
 }
 
 function validFontSize(value) {
