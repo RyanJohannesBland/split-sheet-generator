@@ -68,26 +68,42 @@ export const DEFAULT_MAX_CHARS = {
 
 export const MAX_CHARS_LIMIT = 500;
 
-// Maximum characters for each line a field defines: one entry, or two when the
-// field wraps onto a second line. fieldId is a FIELD_CATALOG id such as
-// "title" or "contributor.writerName". Older layouts stored a single wrapAfter
-// for wrapped fields; it still applies until the user sets per-line limits.
+// A field's text can be placed on up to this many lines: the placement itself
+// plus up to MAX_LINES - 1 entries in placement.extraLines.
+export const MAX_LINES = 5;
+
+// Every line a field defines, first line first. Older layouts stored at most
+// one extra line as placement.secondLine.
+export function getDefinedLines(placement) {
+  if (!placement) return [];
+  const extraLines = Array.isArray(placement.extraLines)
+    ? placement.extraLines
+    : placement.secondLine
+      ? [placement.secondLine]
+      : [];
+  return [placement, ...extraLines];
+}
+
+// Maximum characters for each line a field defines. fieldId is a
+// FIELD_CATALOG id such as "title" or "contributor.writerName". A line with no
+// limit of its own uses the previous line's. Older layouts stored a single
+// wrapAfter for wrapped fields; it still applies until the user sets limits.
 export function getLineLimits(fieldId, placement) {
-  const first =
-    placement?.maxChars ??
-    placement?.wrapAfter ??
-    DEFAULT_MAX_CHARS[fieldId] ??
-    40;
-  if (!placement?.secondLine) return [first];
-  return [first, placement.secondLine.maxChars ?? first];
+  const limits = [];
+  for (const [index, line] of getDefinedLines(placement || {}).entries()) {
+    limits.push(
+      index === 0
+        ? (line.maxChars ?? line.wrapAfter ?? DEFAULT_MAX_CHARS[fieldId] ?? 40)
+        : (line.maxChars ?? limits[index - 1]),
+    );
+  }
+  return limits;
 }
 
 // Where each line of a field's text goes. Lines past the ones the field
 // defines continue below the last defined line, one line height apart.
 export function getLinePlacements(layout, placement, lineCount) {
-  const defined = placement.secondLine
-    ? [placement, placement.secondLine]
-    : [placement];
+  const defined = getDefinedLines(placement);
   const last = defined.at(-1);
   const pageHeight = layout?.pageSizes?.[last.page - 1]?.height || 792;
   const lineStep = ((last.fontSize || 11) * 1.2) / pageHeight;
@@ -260,10 +276,7 @@ export function validateLayout(
         (!Number.isInteger(placement.wrapAfter) ||
           placement.wrapAfter < 10 ||
           placement.wrapAfter > 500)) ||
-      !isValidMaxChars(placement.maxChars) ||
-      (placement.secondLine &&
-        (!isValidPlacement(placement.secondLine, pageSizes) ||
-          !isValidMaxChars(placement.secondLine.maxChars)))
+      !hasValidLines(placement, pageSizes)
     ) {
       errors.push(`Invalid placement: ${fieldId}`);
     }
@@ -292,10 +305,7 @@ export function validateLayout(
     for (const [fieldId, placement] of Object.entries(contributorFields)) {
       if (!CONTRIBUTOR_FIELDS.some(([id]) => id === fieldId)) {
         errors.push(`Unknown contributor field: ${fieldId}`);
-      } else if (
-        !isValidPlacement(placement, pageSizes) ||
-        !isValidMaxChars(placement.maxChars)
-      ) {
+      } else if (!hasValidLines(placement, pageSizes)) {
         errors.push(`Invalid placement: contributor ${index + 1} ${fieldId}`);
       }
     }
@@ -317,6 +327,26 @@ export function validateLayout(
 
 function isNormalized(value) {
   return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+// Checks the placement and every extra line it defines.
+function hasValidLines(placement, pageSizes) {
+  if (!isRecord(placement)) return false;
+  if (
+    placement.extraLines !== undefined &&
+    (!Array.isArray(placement.extraLines) ||
+      placement.extraLines.length > MAX_LINES - 1)
+  )
+    return false;
+  if (placement.secondLine && !isValidLine(placement.secondLine, pageSizes))
+    return false;
+  return getDefinedLines(placement).every((line) =>
+    isValidLine(line, pageSizes),
+  );
+}
+
+function isValidLine(line, pageSizes) {
+  return isValidPlacement(line, pageSizes) && isValidMaxChars(line.maxChars);
 }
 
 function isValidMaxChars(value) {

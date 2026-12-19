@@ -3,11 +3,9 @@ import {
   Alert,
   Box,
   Button,
-  Checkbox,
   CircularProgress,
   Chip,
   Divider,
-  FormControlLabel,
   MenuItem,
   Paper,
   Table,
@@ -25,9 +23,11 @@ import {
   CONTRIBUTOR_FIELDS,
   DEFAULT_MAX_CHARS,
   FIELD_CATALOG,
+  getDefinedLines,
   getLineLimits,
   getLinePlacements,
   MAX_CHARS_LIMIT,
+  MAX_LINES,
   validateLayout,
 } from "@/pdfGeneration/templateLayout";
 import { splitTextIntoLines } from "@/pdfGeneration/textFormatting";
@@ -163,20 +163,42 @@ function getSampleText(marker, contributorCount) {
   return sampleText;
 }
 
-// Older layouts kept one wrapAfter limit for both lines of a wrapped field.
-// Turn it into per-line limits before the user edits either line.
-function withoutLegacyWrap(placement) {
+// Older layouts kept one wrapAfter limit for every line and at most one
+// extra line in secondLine. Convert both to the current shape (per-line
+// maxChars, extra lines in extraLines) before the user edits the field.
+function normalizePlacement(placement) {
   const updated = { ...placement };
+  if (updated.secondLine) {
+    updated.extraLines ??= [updated.secondLine];
+    delete updated.secondLine;
+  }
   if (updated.wrapAfter !== undefined) {
     updated.maxChars ??= updated.wrapAfter;
-    if (updated.secondLine) {
-      updated.secondLine = {
-        ...updated.secondLine,
-        maxChars: updated.secondLine.maxChars ?? updated.wrapAfter,
-      };
+    if (updated.extraLines) {
+      updated.extraLines = updated.extraLines.map((line) => ({
+        ...line,
+        maxChars: line.maxChars ?? updated.wrapAfter,
+      }));
     }
     delete updated.wrapAfter;
   }
+  if (updated.extraLines) updated.extraLines = [...updated.extraLines];
+  return updated;
+}
+
+// Applies patch to one line of a placement. A patch value of undefined
+// removes that setting (used to go back to the default max characters).
+function patchLine(placement, lineIndex, patch) {
+  const updated = normalizePlacement(placement);
+  const apply = (line) => {
+    const next = { ...line, ...patch };
+    for (const [key, value] of Object.entries(patch))
+      if (value === undefined) delete next[key];
+    return next;
+  };
+  if (lineIndex === 0) return apply(updated);
+  if (!updated.extraLines?.[lineIndex - 1]) return placement;
+  updated.extraLines[lineIndex - 1] = apply(updated.extraLines[lineIndex - 1]);
   return updated;
 }
 
@@ -215,12 +237,21 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
     [layout, template.pageSizes],
   );
   const activeField = FIELD_CATALOG.find((field) => field.id === activeFieldId);
-  const activeSinglePlacement =
-    activeField?.kind === "single" ? layout.fields[activeField.id] : null;
-  const activeLinePlacement =
-    activeLineIndex === 1 && activeSinglePlacement?.secondLine
-      ? activeSinglePlacement.secondLine
-      : activeSinglePlacement;
+  const activePlacement =
+    activeField?.kind === "single"
+      ? layout.fields[activeField.id]
+      : activeField?.kind === "contributor"
+        ? layout.contributors[activeContributorIndex]?.fields?.[
+            activeField.fieldId
+          ]
+        : undefined;
+  const activeLines = getDefinedLines(activePlacement);
+  // The selected line, kept within the lines the selected field has.
+  const lineIndex = Math.min(
+    activeLineIndex,
+    Math.max(activeLines.length - 1, 0),
+  );
+  const activeLinePlacement = activeLines[lineIndex];
 
   useEffect(() => {
     let cancelled = false;
@@ -281,6 +312,45 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
     };
   }, [pageCanvases]);
 
+  // Replaces the selected field's placement with updater(placement). The
+  // updater returns its argument unchanged to leave the layout as it is.
+  function updateActivePlacement(updater) {
+    if (!activeField) return;
+    setLayout((current) => {
+      if (activeField.kind === "single") {
+        const placement = current.fields[activeField.id];
+        const next = updater(placement);
+        if (next === placement) return current;
+        return {
+          ...current,
+          fields: { ...current.fields, [activeField.id]: next },
+        };
+      }
+      const contributor = current.contributors[activeContributorIndex];
+      if (activeField.kind !== "contributor" || !contributor) return current;
+      const placement = contributor.fields[activeField.fieldId];
+      const next = updater(placement);
+      if (next === placement) return current;
+      return {
+        ...current,
+        contributors: current.contributors.map((item, index) =>
+          index === activeContributorIndex
+            ? {
+                ...item,
+                fields: { ...item.fields, [activeField.fieldId]: next },
+              }
+            : item,
+        ),
+      };
+    });
+  }
+
+  function updateActiveLine(patch) {
+    updateActivePlacement((placement) =>
+      placement ? patchLine(placement, lineIndex, patch) : placement,
+    );
+  }
+
   function updatePlacement(event, pageNumber) {
     if (!activeField) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -292,137 +362,29 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
       1,
       Math.max(0, (event.clientY - bounds.top) / bounds.height),
     );
-
-    setLayout((current) => {
-      if (activeField.kind === "single") {
-        const placement = current.fields[activeField.id];
-        if (activeLineIndex === 1 && placement?.secondLine) {
-          return {
-            ...current,
-            fields: {
-              ...current.fields,
-              [activeField.id]: {
-                ...placement,
-                secondLine: { ...placement.secondLine, page: pageNumber, x, y },
-              },
-            },
-          };
-        }
-        return {
-          ...current,
-          fields: {
-            ...current.fields,
-            [activeField.id]: {
-              ...placement,
-              page: pageNumber,
-              x,
-              y,
-              fontSize: placement?.fontSize ?? 11,
-            },
-          },
-        };
-      }
-      if (activeField.kind !== "contributor") return current;
-      const contributor = current.contributors[activeContributorIndex];
-      if (!contributor) return current;
-      return {
-        ...current,
-        contributors: current.contributors.map((item, index) =>
-          index === activeContributorIndex
-            ? {
-                ...item,
-                fields: {
-                  ...item.fields,
-                  [activeField.fieldId]: {
-                    ...item.fields[activeField.fieldId],
-                    page: pageNumber,
-                    x,
-                    y,
-                    fontSize: item.fields[activeField.fieldId]?.fontSize ?? 10,
-                  },
-                },
-              }
-            : item,
-        ),
-      };
-    });
+    const defaultFontSize = activeField.kind === "single" ? 11 : 10;
+    updateActivePlacement((placement) =>
+      placement
+        ? patchLine(placement, lineIndex, { page: pageNumber, x, y })
+        : { page: pageNumber, x, y, fontSize: defaultFontSize },
+    );
   }
 
   function updateFontSize(value) {
     const fontSize = Number(value);
-    if (!activeField || !Number.isFinite(fontSize)) return;
-    setLayout((current) => {
-      if (activeField.kind === "single") {
-        const placement = current.fields[activeField.id];
-        if (!placement) return current;
-        if (activeLineIndex === 1 && placement.secondLine) {
-          return {
-            ...current,
-            fields: {
-              ...current.fields,
-              [activeField.id]: {
-                ...placement,
-                secondLine: { ...placement.secondLine, fontSize },
-              },
-            },
-          };
-        }
-        return {
-          ...current,
-          fields: {
-            ...current.fields,
-            [activeField.id]: { ...placement, fontSize },
-          },
-        };
-      }
-      if (activeField.kind !== "contributor") return current;
-      const contributor = current.contributors[activeContributorIndex];
-      const placement = contributor?.fields[activeField.fieldId];
-      if (!placement) return current;
-      return {
-        ...current,
-        contributors: current.contributors.map((item, index) =>
-          index === activeContributorIndex
-            ? {
-                ...item,
-                fields: {
-                  ...item.fields,
-                  [activeField.fieldId]: { ...placement, fontSize },
-                },
-              }
-            : item,
-        ),
-      };
-    });
+    if (!Number.isFinite(fontSize)) return;
+    updateActiveLine({ fontSize });
   }
 
-  function updateWrap(enabled) {
-    if (activeField?.kind !== "single") return;
-    setLayout((current) => {
-      const placement = current.fields[activeField.id];
-      if (!placement) return current;
-      const updatedPlacement = withoutLegacyWrap(placement);
-      if (enabled) {
-        updatedPlacement.secondLine ||= {
-          page: placement.page,
-          x: placement.x,
-          y: Math.min(1, placement.y + 0.03),
-          fontSize: placement.fontSize,
-        };
-      } else {
-        delete updatedPlacement.secondLine;
-        setActiveLineIndex(0);
-      }
-      return {
-        ...current,
-        fields: { ...current.fields, [activeField.id]: updatedPlacement },
-      };
-    });
+  function updateCoordinate(axis, value) {
+    const coordinate = Number(value) / 100;
+    if (!Number.isFinite(coordinate) || coordinate < -1 || coordinate > 1)
+      return;
+    updateActiveLine({ [axis === "x" ? "x" : "y"]: coordinate });
   }
 
   // An empty value goes back to the default limit.
-  function updateMaxChars(lineIndex, value) {
-    if (!activeField) return;
+  function updateMaxChars(value) {
     const maxChars = value === "" ? undefined : Number(value);
     if (
       maxChars !== undefined &&
@@ -431,108 +393,142 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
         maxChars > MAX_CHARS_LIMIT)
     )
       return;
-    const withMaxChars = (line) => {
-      const updated = { ...line };
-      if (maxChars === undefined) delete updated.maxChars;
-      else updated.maxChars = maxChars;
-      return updated;
-    };
-    setLayout((current) => {
-      if (activeField.kind === "single") {
-        const placement = current.fields[activeField.id];
-        if (!placement) return current;
-        let updatedPlacement = withoutLegacyWrap(placement);
-        if (lineIndex === 1) {
-          if (!updatedPlacement.secondLine) return current;
-          updatedPlacement.secondLine = withMaxChars(
-            updatedPlacement.secondLine,
-          );
-        } else {
-          updatedPlacement = withMaxChars(updatedPlacement);
-        }
-        return {
-          ...current,
-          fields: { ...current.fields, [activeField.id]: updatedPlacement },
-        };
-      }
-      if (activeField.kind !== "contributor") return current;
-      const placement =
-        current.contributors[activeContributorIndex]?.fields[
-          activeField.fieldId
-        ];
-      if (!placement) return current;
-      return {
-        ...current,
-        contributors: current.contributors.map((item, index) =>
-          index === activeContributorIndex
-            ? {
-                ...item,
-                fields: {
-                  ...item.fields,
-                  [activeField.fieldId]: withMaxChars(placement),
-                },
-              }
-            : item,
-        ),
-      };
-    });
+    updateActiveLine({ maxChars });
   }
 
-  function updateCoordinate(axis, value) {
-    const coordinate = Number(value) / 100;
-    if (
-      !activeField ||
-      !Number.isFinite(coordinate) ||
-      coordinate < -1 ||
-      coordinate > 1
-    )
-      return;
-    setLayout((current) => {
-      if (activeField.kind === "single") {
-        const placement = current.fields[activeField.id];
-        if (!placement) return current;
-        const key = axis === "x" ? "x" : "y";
-        if (activeLineIndex === 1 && placement.secondLine) {
-          return {
-            ...current,
-            fields: {
-              ...current.fields,
-              [activeField.id]: {
-                ...placement,
-                secondLine: { ...placement.secondLine, [key]: coordinate },
-              },
-            },
-          };
-        }
-        return {
-          ...current,
-          fields: {
-            ...current.fields,
-            [activeField.id]: { ...placement, [key]: coordinate },
-          },
-        };
-      }
-
-      if (activeField.kind !== "contributor") return current;
-      const contributor = current.contributors[activeContributorIndex];
-      const placement = contributor?.fields[activeField.fieldId];
-      if (!placement) return current;
-      const key = axis === "x" ? "x" : "y";
-      return {
-        ...current,
-        contributors: current.contributors.map((item, index) =>
-          index === activeContributorIndex
-            ? {
-                ...item,
-                fields: {
-                  ...item.fields,
-                  [activeField.fieldId]: { ...placement, [key]: coordinate },
-                },
-              }
-            : item,
-        ),
-      };
+  // Adds a line just below the field's current last line and selects it, so
+  // the user can click to place it.
+  function addLine() {
+    if (!activePlacement || activeLines.length >= MAX_LINES) return;
+    const newLineIndex = activeLines.length;
+    updateActivePlacement((placement) => {
+      if (!placement) return placement;
+      const updated = normalizePlacement(placement);
+      const lines = getDefinedLines(updated);
+      if (lines.length >= MAX_LINES) return placement;
+      const { page, x, y, fontSize } = getLinePlacements(
+        layout,
+        updated,
+        lines.length + 1,
+      ).at(-1);
+      updated.extraLines = [
+        ...(updated.extraLines || []),
+        { page, x, y, fontSize },
+      ];
+      return updated;
     });
+    setActiveLineIndex(newLineIndex);
+  }
+
+  function removeLine(lineIndexToRemove) {
+    if (lineIndexToRemove < 1) return;
+    updateActivePlacement((placement) => {
+      if (!placement) return placement;
+      const updated = normalizePlacement(placement);
+      updated.extraLines = (updated.extraLines || []).filter(
+        (_, index) => index !== lineIndexToRemove - 1,
+      );
+      if (!updated.extraLines.length) delete updated.extraLines;
+      return updated;
+    });
+    setActiveLineIndex((current) =>
+      current >= lineIndexToRemove ? current - 1 : current,
+    );
+  }
+
+  // Line picker and settings for the selected field. Shared by fixed and
+  // contributor fields.
+  function renderLineControls() {
+    if (!activePlacement) {
+      return (
+        <Typography variant="body2" color="text.secondary">
+          Click the page to place this field.
+        </Typography>
+      );
+    }
+    const lineCount = activeLines.length;
+    const limits = getLineLimits(activeField.id, activePlacement);
+    const prefix = lineCount > 1 ? `Line ${lineIndex + 1} ` : "";
+    const lineMaxChars =
+      activeLinePlacement.maxChars ??
+      (activePlacement.secondLine === activeLinePlacement || lineIndex === 0
+        ? activePlacement.wrapAfter
+        : undefined);
+    return (
+      <>
+        {lineCount > 1 && (
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            size="small"
+            value={lineIndex}
+            onChange={(_, value) => {
+              if (value !== null) setActiveLineIndex(value);
+            }}
+            aria-label="Select text line to place"
+          >
+            {activeLines.map((_, index) => (
+              <ToggleButton key={index} value={index}>
+                Line {index + 1}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        )}
+        <TextField
+          type="number"
+          label={`${prefix}X position (%)`}
+          inputProps={{ min: 0, max: 100, step: 0.1 }}
+          value={(activeLinePlacement.x * 100).toFixed(2)}
+          onChange={(event) => updateCoordinate("x", event.target.value)}
+        />
+        <TextField
+          type="number"
+          label={`${prefix}Y position (%)`}
+          inputProps={{ min: 0, max: 100, step: 0.1 }}
+          value={(activeLinePlacement.y * 100).toFixed(2)}
+          onChange={(event) => updateCoordinate("y", event.target.value)}
+        />
+        <TextField
+          type="number"
+          label={`${prefix}Font size (pt)`}
+          inputProps={{ min: 4, max: 72, step: 0.5 }}
+          value={activeLinePlacement.fontSize}
+          onChange={(event) => updateFontSize(event.target.value)}
+        />
+        <MaxCharsInput
+          label={`${prefix}Max characters`}
+          value={lineMaxChars}
+          defaultValue={
+            lineIndex === 0
+              ? DEFAULT_MAX_CHARS[activeField.id]
+              : limits[lineIndex - 1]
+          }
+          onChange={updateMaxChars}
+        />
+        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={addLine}
+            disabled={template.readOnly || lineCount >= MAX_LINES}
+          >
+            {lineCount >= MAX_LINES
+              ? `Up to ${MAX_LINES} lines`
+              : `Add line ${lineCount + 1}`}
+          </Button>
+          {lineIndex > 0 && (
+            <Button
+              size="small"
+              color="error"
+              onClick={() => removeLine(lineIndex)}
+              disabled={template.readOnly}
+            >
+              Remove line {lineIndex + 1}
+            </Button>
+          )}
+        </Box>
+      </>
+    );
   }
 
   function addContributorSlot() {
@@ -568,6 +564,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
   }
 
   function selectContributorField(contributorIndex, fieldId) {
+    setActiveLineIndex(0);
     setEditorMode("contributor");
     setActiveContributorIndex(contributorIndex);
     setExpandedContributorIndex(contributorIndex);
@@ -744,6 +741,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                               expanded ? null : index,
                             );
                             setActiveContributorIndex(index);
+                            setActiveLineIndex(0);
                             if (activeField?.kind === "contributor")
                               setActiveFieldId("");
                           }}
@@ -810,51 +808,8 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                                   ))}
                                 </TextField>
                                 {activeContributorIndex === index &&
-                                  activeField?.kind === "contributor" && (
-                                    <>
-                                      <TextField
-                                        type="number"
-                                        label="X position (%)"
-                                        inputProps={{ min: 0, max: 100, step: 0.1 }}
-                                        value={
-                                          contributor.fields?.[activeField.fieldId]
-                                            ? (contributor.fields[activeField.fieldId].x * 100).toFixed(2)
-                                            : ""
-                                        }
-                                        onChange={(event) => updateCoordinate("x", event.target.value)}
-                                        disabled={!contributor.fields?.[activeField.fieldId]}
-                                      />
-                                      <TextField
-                                        type="number"
-                                        label="Y position (%)"
-                                        inputProps={{ min: 0, max: 100, step: 0.1 }}
-                                        value={
-                                          contributor.fields?.[activeField.fieldId]
-                                            ? (contributor.fields[activeField.fieldId].y * 100).toFixed(2)
-                                            : ""
-                                        }
-                                        onChange={(event) => updateCoordinate("y", event.target.value)}
-                                        disabled={!contributor.fields?.[activeField.fieldId]}
-                                      />
-                                      {contributor.fields?.[activeField.fieldId] && (
-                                        <TextField
-                                          type="number"
-                                          label="Font size (pt)"
-                                          inputProps={{ min: 4, max: 72, step: 0.5 }}
-                                          value={contributor.fields[activeField.fieldId].fontSize}
-                                          onChange={(event) => updateFontSize(event.target.value)}
-                                        />
-                                      )}
-                                      {contributor.fields?.[activeField.fieldId] && (
-                                        <MaxCharsInput
-                                          label="Max characters"
-                                          value={contributor.fields[activeField.fieldId].maxChars}
-                                          defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
-                                          onChange={(value) => updateMaxChars(0, value)}
-                                        />
-                                      )}
-                                    </>
-                                  )}
+                                  activeField?.kind === "contributor" &&
+                                  renderLineControls()}
                               </Box>
                             </TableCell>
                           </TableRow>
@@ -873,100 +828,7 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
             </>
             )}
 
-            {activeField?.kind === "single" && (
-            <>
-              {activeSinglePlacement?.secondLine && (
-                <ToggleButtonGroup
-                  exclusive
-                  fullWidth
-                  size="small"
-                  value={activeLineIndex}
-                  onChange={(_, lineIndex) => {
-                    if (lineIndex !== null) setActiveLineIndex(lineIndex);
-                  }}
-                  aria-label="Select text line to place"
-                >
-                  <ToggleButton value={0}>First line</ToggleButton>
-                  <ToggleButton value={1}>Second line</ToggleButton>
-                </ToggleButtonGroup>
-              )}
-              <TextField
-                type="number"
-                label={`${activeLineIndex === 1 ? "Second line " : ""}X position (%)`}
-                inputProps={{ min: 0, max: 100, step: 0.1 }}
-                value={
-                  activeLinePlacement
-                    ? (activeLinePlacement.x * 100).toFixed(2)
-                    : ""
-                }
-                onChange={(event) => updateCoordinate("x", event.target.value)}
-                disabled={!activeLinePlacement}
-              />
-              <TextField
-                type="number"
-                label={`${activeLineIndex === 1 ? "Second line " : ""}Y position (%)`}
-                inputProps={{ min: 0, max: 100, step: 0.1 }}
-                value={
-                  activeLinePlacement
-                    ? (activeLinePlacement.y * 100).toFixed(2)
-                    : ""
-                }
-                onChange={(event) => updateCoordinate("y", event.target.value)}
-                disabled={!activeLinePlacement}
-              />
-            </>
-            )}
-            {activeField?.kind === "single" && activeLinePlacement && (
-            <>
-              <TextField
-                type="number"
-                label="Font size (pt)"
-                inputProps={{ min: 4, max: 72, step: 0.5 }}
-                value={activeLinePlacement.fontSize}
-                onChange={(event) => updateFontSize(event.target.value)}
-              />
-              {(() => {
-                const placement = layout.fields[activeField.id];
-                const limits = getLineLimits(activeField.id, placement);
-                const firstLineValue =
-                  placement.maxChars ?? placement.wrapAfter;
-                return placement.secondLine ? (
-                  <>
-                    <MaxCharsInput
-                      label="First line max characters"
-                      value={firstLineValue}
-                      defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
-                      onChange={(value) => updateMaxChars(0, value)}
-                    />
-                    <MaxCharsInput
-                      label="Second line max characters"
-                      value={
-                        placement.secondLine.maxChars ?? placement.wrapAfter
-                      }
-                      defaultValue={limits[0]}
-                      onChange={(value) => updateMaxChars(1, value)}
-                    />
-                  </>
-                ) : (
-                  <MaxCharsInput
-                    label="Max characters"
-                    value={firstLineValue}
-                    defaultValue={DEFAULT_MAX_CHARS[activeField.id]}
-                    onChange={(value) => updateMaxChars(0, value)}
-                  />
-                );
-              })()}
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={!!layout.fields[activeField.id].secondLine}
-                    onChange={(event) => updateWrap(event.target.checked)}
-                  />
-                }
-                label="Wrap long text onto a second line"
-              />
-            </>
-            )}
+            {activeField?.kind === "single" && renderLineControls()}
           </Box>
 
           <Divider />
@@ -1048,11 +910,10 @@ export default function PdfTemplateEditor({ template, onClose, onSaved }) {
                           : activeField?.id;
                       const selected =
                         marker.id === selectedMarkerId &&
-                        (activeField?.kind !== "single" ||
-                          Math.min(
-                            marker.lineIndex,
-                            marker.definedLineCount - 1,
-                          ) === activeLineIndex);
+                        Math.min(
+                          marker.lineIndex,
+                          marker.definedLineCount - 1,
+                        ) === lineIndex;
                       const fontPx = (marker.fontSize || 11) * viewport.scale;
                       const isExtraLine =
                         marker.lineIndex >= marker.definedLineCount;
